@@ -1,8 +1,9 @@
 # extrator-llm
 
 Extrai dados estruturados de currículos em texto livre usando um LLM (via [Groq](https://groq.com)).
-O texto vai para o modelo, que responde em JSON. A resposta é validada com Pydantic e vira um
-objeto `Candidato`.
+O texto vai para o modelo, que responde em JSON. A resposta é validada com Pydantic, confrontada
+com o texto original (no caso do e-mail) e vira um objeto `Candidato`. Se a resposta tiver
+problemas, o modelo recebe os erros e tenta de novo, até 3 vezes.
 
 ## Stack
 
@@ -19,15 +20,18 @@ Modelo padrão: `openai/gpt-oss-120b`, com `reasoning_effort="low"`.
 extrator-llm/
 ├── src/
 │   ├── config.py      # carrega GROQ_API_KEY, LLM_MODEL e LLM_REASONING_EFFORT do .env
-│   ├── schemas.py     # modelo Pydantic `Candidato`
-│   ├── extractor.py   # prompt + chamada ao Groq + validação (`ExtracaoError`)
+│   ├── schemas.py     # modelos Pydantic `Candidato` e `Extracao`
+│   ├── extractor.py   # prompt, chamada ao Groq, validação e retry
 │   └── main.py        # CLI: lê um arquivo .txt e imprime o JSON
 ├── samples/           # textos de teste (casos normais e difíceis)
 │   ├── curriculo_1.txt
 │   ├── curriculo_2.txt
 │   ├── curriculo_3.txt
 │   ├── curriculo_4.txt
-│   └── curriculo_5.txt
+│   ├── curriculo_5.txt
+│   └── curriculo_6.txt
+├── docs/
+│   └── img/           # capturas do dashboard usadas neste README
 ├── listar_modelos.py  # lista os modelos disponíveis no Groq
 ├── .env.example
 ├── .gitignore
@@ -77,12 +81,13 @@ Exemplo de saída:
 }
 ```
 
-Em caso de erro, a mensagem vai para `stderr` e o programa termina com código 1. Isso acontece
-quando o arquivo não existe ou quando a resposta do modelo não segue o schema:
+O JSON vai para `stdout`. Avisos de nova tentativa e mensagens de erro vão para `stderr`, e em caso
+de erro o programa termina com código 1:
 
 ```
 Erro: arquivo não encontrado: samples/nao_existe.txt
-Erro: Resposta fora do schema (4 erro(s)). Resposta do modelo: {"nome": null, ...}
+Erro: O texto não parece ser um currículo.
+Erro: Resposta com problemas após 3 tentativas. Último problema: ...
 ```
 
 Para rodar todos os exemplos em sequência (o `sleep` evita estourar o limite por minuto):
@@ -98,31 +103,48 @@ done
 ## Como funciona
 
 1. `main.py` lê o arquivo passado como argumento.
-2. `extrair_candidato()` monta o *system prompt* com o JSON Schema de `Candidato`
-   (`Candidato.model_json_schema()`).
+2. `extrair_candidato()` monta o *system prompt* com o JSON Schema de `Extracao`
+   (`Extracao.model_json_schema()`).
 3. Chama o modelo com:
    - `temperature=0`, para respostas consistentes;
    - `reasoning_effort` (padrão `low`, configurável por `LLM_REASONING_EFFORT`), para reduzir os
      tokens gastos com raciocínio;
    - `response_format={"type": "json_object"}`, para garantir um JSON válido.
-4. A resposta é validada com `Candidato.model_validate_json()`. Se a validação falhar, o
-   `ValidationError` é convertido em `ExtracaoError`, que o `main.py` captura e mostra como
+4. A resposta é validada com `Extracao.model_validate_json()`:
+   - se `eh_curriculo` for `false`, levanta `NaoEhCurriculoError` (sem nova tentativa);
+   - se o schema for violado, ou se o e-mail extraído não aparecer exatamente no texto original,
+     os problemas são devolvidos ao modelo, que tem até 3 tentativas para corrigir;
+   - esgotadas as tentativas, levanta `ExtracaoError`.
+5. O `main.py` captura `ExtracaoError` (e `NaoEhCurriculoError`, que herda dela) e mostra uma
    mensagem curta.
 
-### Schema `Candidato`
+A mensagem de nova tentativa pede para corrigir apenas os campos com problema e para usar `null`
+em campos opcionais cujo valor original seja inválido, em vez de "consertar" o valor.
 
-| Campo         | Tipo                                            | Observação             |
-|---------------|-------------------------------------------------|------------------------|
-| `nome`        | `str`                                           | obrigatório            |
-| `email`       | `str \| None`                                   | `null` se não aparecer |
-| `senioridade` | `"estagio" \| "junior" \| "pleno" \| "senior"`  | obrigatório            |
-| `stack`       | `list[str]`                                     | padrão: lista vazia    |
-| `resumo`      | `str`                                           | até 300 caracteres     |
+### Schemas
+
+`Candidato`:
+
+| Campo         | Tipo                                            | Observação                                            |
+|---------------|-------------------------------------------------|-------------------------------------------------------|
+| `nome`        | `str`                                           | obrigatório                                           |
+| `email`       | `str \| None`                                   | `null` se não aparecer; precisa casar com um padrão ASCII de e-mail |
+| `senioridade` | `"estagio" \| "junior" \| "pleno" \| "senior"`  | obrigatório                                           |
+| `stack`       | `list[str]`                                     | padrão: lista vazia                                   |
+| `resumo`      | `str`                                           | até 300 caracteres                                    |
+
+`Extracao` (o que o modelo realmente devolve):
+
+| Campo          | Tipo                  | Observação                                                       |
+|----------------|-----------------------|------------------------------------------------------------------|
+| `eh_curriculo` | `bool`                | `false` quando o texto não é um currículo                        |
+| `candidato`    | `Candidato \| None`   | obrigatório quando `eh_curriculo` é `true`; `null` caso contrário |
 
 ### Regras do prompt
 
-- Responder somente com JSON que siga o schema.
-- Usar `null` para campos ausentes e não inventar informações.
+- Se o texto não for um currículo, responder com `eh_curriculo=false` e `candidato=null`.
+- Usar `null` apenas para campos opcionais ausentes (como `email`) e não inventar informações.
+- Copiar nome e e-mail exatamente como estão no texto, sem corrigir nem alterar.
 - `senioridade` deve ser `estagio`, `junior`, `pleno` ou `senior`.
 - `resumo` deve ter no máximo 300 caracteres, em português.
 
@@ -131,24 +153,34 @@ done
 Os textos em `samples/` são fictícios e cobrem situações diferentes. Resultado observado com o
 modelo padrão:
 
-| Arquivo            | Situação                       | Resultado                                                                 |
-|--------------------|--------------------------------|---------------------------------------------------------------------------|
-| `curriculo_1.txt`  | Caso normal (estágio)          | Extração correta                                                          |
-| `curriculo_2.txt`  | Sem e-mail                     | `email: null` (não confundiu o telefone com e-mail), `pleno`              |
-| `curriculo_3.txt`  | Texto em inglês                | `senior`, com o resumo em português, como o prompt pede                   |
-| `curriculo_4.txt`  | Texto bagunçado e ambíguo      | `junior`, nome normalizado; incluiu Python (bootcamp inacabado) e Git ("mais ou menos") na stack |
-| `curriculo_5.txt`  | Não é currículo (uma receita)  | Modelo devolveu `null` em todos os campos; a validação falhou e o programa mostrou `ExtracaoError` |
+| Arquivo            | Situação                          | Resultado                                                                 |
+|--------------------|-----------------------------------|---------------------------------------------------------------------------|
+| `curriculo_1.txt`  | Caso normal (estágio)             | Extração correta                                                          |
+| `curriculo_2.txt`  | Sem e-mail                        | `email: null` (não confundiu o telefone com e-mail), `pleno`              |
+| `curriculo_3.txt`  | Texto em inglês                   | `senior`, com o resumo em português, como o prompt pede                   |
+| `curriculo_4.txt`  | Texto bagunçado e ambíguo         | `junior`, nome normalizado; incluiu Python (bootcamp inacabado) e Git ("mais ou menos") na stack |
+| `curriculo_5.txt`  | Não é currículo (uma receita)     | `eh_curriculo=false`; o programa mostra "O texto não parece ser um currículo." |
+| `curriculo_6.txt`  | E-mail com acento (`joão@...`)    | Ver abaixo                                                                |
 
-No caso 5 o modelo não inventou dados, seguindo a regra "use `null` para campos ausentes". O erro
-vem do conflito entre o prompt (permite `null`) e o schema (`nome`, `senioridade`, `stack` e
-`resumo` não aceitam `null`).
+**Caso 5.** Na primeira versão (sem o campo `eh_curriculo`), o modelo devolvia `null` em todos os
+campos obrigatórios e a validação falhava com uma mensagem confusa, sem inventar dados. Com
+`eh_curriculo`, "não é currículo" passou a ser uma resposta válida, e esse caso não gera nova
+tentativa.
+
+**Caso 6.** O padrão de e-mail rejeita o acento, então a tentativa 1 falha na validação e o
+modelo recebe o erro. Na primeira versão do retry (pedindo só "corrija"), o modelo removeu o
+acento (`joao.prado@email.com`): passou na validação, mas devolveu um e-mail que não existe no
+currículo. Com a regra "copie exatamente", a checagem do e-mail contra o texto original e a
+mensagem de retry restrita (corrigir só o campo com problema e usar `null` se o valor do texto for
+inválido), o resultado passou a ser `email: null`, com o restante dos dados intactos. A validação
+garante o formato, não a fidelidade ao texto, por isso a checagem contra o original existe.
 
 ## Escolha do modelo e do esforço de raciocínio
 
 Os modelos `gpt-oss` gastam tokens "raciocinando" antes de responder, e esses tokens contam no
 limite do plano gratuito (8K tokens/min e 30 requisições/min no `gpt-oss-120b`). Medições com o
-mesmo currículo de exemplo (`samples/curriculo_1.txt`), lidas no dashboard do Groq. Os limites são
-os exibidos no plano gratuito na data dos testes e podem mudar:
+mesmo currículo de exemplo (`samples/curriculo_1.txt`), lidas no dashboard do Groq, com a primeira
+versão do prompt. Os limites são os exibidos no plano gratuito na data dos testes e podem mudar:
 
 | Modelo         | `reasoning_effort` | Entrada | Saída  | Total  | % do limite/min |
 |----------------|--------------------|---------|--------|--------|-----------------|
@@ -161,27 +193,33 @@ Conclusões (a partir de uma única amostra simples, sem medir latência):
 
 - O `reasoning_effort="low"` reduz a saída em cerca de 85% e manteve a extração correta.
 - Com `low`, o consumo do 120b e do 20b é praticamente o mesmo, por isso o padrão é o modelo maior.
-- Com esse consumo, o limite de tokens permite cerca de 14 chamadas por minuto.
 
-Rodando os 5 currículos de `samples/` em sequência (com `sleep 3` entre eles), o dashboard marcou
-2,9K tokens contabilizados no minuto (36% do limite), o que confirma a estimativa acima. Além
-disso, apareceram 256 tokens de entrada em cache, que o próprio dashboard indica que não contam
-para o limite. O cache acontece porque o início da requisição (o *system prompt*) é igual em todas
-as chamadas, por isso o conteúdo fixo vem primeiro e o currículo, que varia, vem por último.
+Rodando os 5 primeiros currículos em sequência (com `sleep 3` entre eles), o dashboard marcou
+2,9K tokens contabilizados no minuto (36% do limite). Além disso, apareceram 256 tokens de entrada
+em cache, que o próprio dashboard indica que não contam para o limite. O cache acontece porque o
+início da requisição (o *system prompt*) é igual em todas as chamadas, por isso o conteúdo fixo
+vem primeiro e o currículo, que varia, vem por último.
 
-![Dashboard do Groq após rodar os 5 currículos: 2,9K tokens processados no minuto (36% do limite de 8K) e 256 tokens de entrada em cache](docs/img/consumo-5-curriculos.png)
+![Dashboard do Groq após rodar os 5 primeiros currículos (versão inicial do prompt): 2,9K tokens processados no minuto (36% do limite de 8K) e 256 tokens de entrada em cache](docs/img/consumo-5-curriculos.png)
+
+**Efeito do schema novo e do retry.** Com o `Extracao` (schema aninhado) e as regras extras, a
+entrada subiu de ~400 para ~600 tokens por chamada, e o total para algo em torno de 750 por
+chamada, o que reduz o teto prático para cerca de 10 a 11 chamadas por minuto (estimativa a partir
+do dashboard). Um currículo que precisa de uma nova tentativa gastou cerca de 1,5K a 1,6K tokens
+(19% a 20% do limite do minuto), ou seja, um retry custa aproximadamente uma chamada extra.
 
 ## Limitações conhecidas
 
-- Se a resposta do modelo violar o schema (por exemplo, `resumo` acima de 300 caracteres,
-  `senioridade` inválida ou campos obrigatórios `null`), a extração falha com `ExtracaoError`
-  e o programa termina com código 1. Ainda não há nova tentativa automática.
-- Textos que não são currículos fazem o modelo devolver `null`, e a extração falha com
-  `ExtracaoError`. O programa não distingue "texto que não é currículo" de "erro de formato".
-- O campo `email` é apenas `str`: um e-mail malformado (por exemplo, com acento) é aceito.
-- Nos testes feitos, o modelo copiou os dados como estavam no texto, sem corrigir erros do currículo
-  (por exemplo, um e-mail com acento).
-- `nome` e `senioridade` são obrigatórios, mesmo que o currículo não os informe.
+- Se a resposta violar o schema ou o e-mail não bater com o texto, há até 3 tentativas. Esgotadas,
+  a extração falha com `ExtracaoError` e o programa termina com código 1. Cada nova tentativa
+  consome tokens extras do limite por minuto.
+- A fidelidade ao texto só é verificada para o e-mail. O nome, por exemplo, é validado apenas pelo
+  tipo; só a regra do prompt pede para copiá-lo como está.
+- O padrão de e-mail é simples e só aceita caracteres ASCII, então rejeita e-mails válidos com
+  caracteres internacionais no endereço.
+- Textos que não são currículos retornam `NaoEhCurriculoError`; a decisão vem do próprio modelo e
+  pode errar em textos ambíguos.
+- `nome` e `senioridade` são obrigatórios quando o texto é um currículo, mesmo que ele não os informe.
 - A stack pode incluir tecnologias que a pessoa conhece só superficialmente (caso 4).
 - Ainda não há tratamento de erros de rate limit (HTTP 429).
 - `reasoning_effort` é sempre enviado na chamada. Modelos sem raciocínio (por exemplo, os Llama) podem
