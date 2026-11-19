@@ -1,0 +1,7 @@
+Mariana Costa
+Telefone: (11) 91234-5678
+
+Desenvolvedora backend com 3 anos de experiência em empresas de logística.
+Trabalho com Java, Spring Boot, MySQL e Kafka. Já liderei a migração de um
+monólito para microsserviços e atuo com revisão de código e mentoria de
+estagiários. Busco novas oportunidades como desenvolvedora pleno.
