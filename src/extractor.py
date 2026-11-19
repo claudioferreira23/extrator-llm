@@ -21,8 +21,9 @@ Regras:
 - Se o texto NÃO for um currículo, responda com eh_curriculo=false e candidato=null.
 - Se for um currículo, use eh_curriculo=true e preencha candidato.
 - Em candidato, use null apenas para campos opcionais que não aparecem no texto (como email).
-- Copie nome e e-mail exatamente como estão no texto, sem corrigir nem alterar.
-- Não invente informações.
+- Copie o e-mail exatamente como está no texto, sem corrigir nem alterar.
+- Em stack, use os nomes usuais das tecnologias (por exemplo: JavaScript, HTML, Power BI).
+- Não invente informações nem atribua ao candidato cargos ou experiências que não aparecem no texto.
 - 'senioridade' deve ser: estagio, junior, pleno ou senior.
 - 'resumo' deve ter no máximo 300 caracteres, em português."""
 
