@@ -1,0 +1,4 @@
+João Silva - joao.silva@email.com
+Estudante de Engenharia de Software (6º período). Fiz um estágio de 6 meses
+com desenvolvimento backend em Python e FastAPI. Também conheço PostgreSQL,
+Docker e Git. Procuro vaga de estágio em desenvolvimento.
