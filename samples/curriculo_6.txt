@@ -1,0 +1,3 @@
+João Prado - joão.prado@email.com
+Desenvolvedor júnior com 1 ano de experiência em Python e Django.
+Conhece PostgreSQL e Git. Busca vaga como desenvolvedor júnior.
