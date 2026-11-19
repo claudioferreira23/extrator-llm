@@ -1,5 +1,6 @@
 import json
 from groq import Groq
+from pydantic import ValidationError
 
 from .config import GROQ_API_KEY, MODEL, REASONING_EFFORT
 from .schemas import Candidato
@@ -17,6 +18,10 @@ Regras:
 - 'resumo' deve ter no máximo 300 caracteres, em português."""
 
 
+class ExtracaoError(Exception):
+    """A resposta do modelo não pôde ser convertida em Candidato."""
+
+
 def extrair_candidato(texto: str) -> Candidato:
     schema = json.dumps(Candidato.model_json_schema(), ensure_ascii=False)
 
@@ -32,4 +37,11 @@ def extrair_candidato(texto: str) -> Candidato:
     )
 
     conteudo = resposta.choices[0].message.content
-    return Candidato.model_validate_json(conteudo)  # valida tipos e campos
+
+    try:
+        return Candidato.model_validate_json(conteudo)  # valida tipos e campos
+    except ValidationError as e:
+        raise ExtracaoError(
+            f"Resposta fora do schema ({e.error_count()} erro(s)). "
+            f"Resposta do modelo: {conteudo}"
+        ) from e
