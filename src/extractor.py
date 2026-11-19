@@ -1,7 +1,7 @@
 import json
 from groq import Groq
 
-from .config import GROQ_API_KEY, MODEL
+from .config import GROQ_API_KEY, MODEL, REASONING_EFFORT
 from .schemas import Candidato
 
 client = Groq(api_key=GROQ_API_KEY)
@@ -23,6 +23,7 @@ def extrair_candidato(texto: str) -> Candidato:
     resposta = client.chat.completions.create(
         model=MODEL,
         temperature=0,                            # respostas consistentes
+        reasoning_effort=REASONING_EFFORT,        # configurável via .env
         response_format={"type": "json_object"},  # força JSON válido
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT.format(schema=schema)},
