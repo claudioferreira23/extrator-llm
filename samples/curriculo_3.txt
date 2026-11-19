@@ -1,0 +1,6 @@
+Daniel Carter - daniel.carter@example.com
+
+Software engineer with 6+ years of experience building data pipelines and
+REST APIs. Strong background in Python, Go, PostgreSQL, Airflow and AWS.
+Led a team of four engineers at a fintech startup and designed the company's
+event-driven architecture. Currently looking for a senior backend position.
